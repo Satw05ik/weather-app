@@ -1,0 +1,9 @@
+
+venv/
+__pycache__/
+*.pyc
+.git/
+kubectl
+minikube-linux-amd64
+app.py.backup
+weather-app.tar.gz
