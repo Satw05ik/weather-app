@@ -31,5 +31,20 @@ pipeline {
                 }
             }
         }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                sh '''
+                    export KUBECONFIG=/var/lib/jenkins/.kube/config
+
+                    kubectl set image deployment/weather-app \
+                        weather-app=satw05ik/weather-app:latest
+
+                    kubectl rollout status deployment/weather-app \
+                        --timeout=120s
+                '''
+            }
+        }
     }
 }
+
