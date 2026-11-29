@@ -222,6 +222,22 @@ button {
     margin: 8px 0;
 }
 
+.location-button {
+    margin-top: 14px;
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 11px 12px;
+    color: #07111f;
+    background: linear-gradient(135deg, #a4e2ff, #79bfff);
+    font-weight: 700;
+}
+
+.location-button:disabled {
+    opacity: 0.65;
+    cursor: wait;
+}
+
 .recent-list {
     display: flex;
     flex-direction: column;
@@ -634,8 +650,11 @@ button {
         <div class="temp" id="currentLocationTemp">--°{{ unit }}</div>
         <div id="currentLocationDescription">Getting your location...</div>
         <div class="location-line" id="currentLocationName" style="margin-top:8px">
-            Based on your device GPS
+            Tap below to request your device location
         </div>
+        <button type="button" class="location-button" id="requestLocationButton">
+            Use my location
+        </button>
     </div>
 
     <div class="side-label">Recent searches</div>
@@ -804,16 +823,28 @@ const currentLocationEmoji = document.getElementById("currentLocationEmoji");
 const currentLocationTemp = document.getElementById("currentLocationTemp");
 const currentLocationDescription = document.getElementById("currentLocationDescription");
 const currentLocationName = document.getElementById("currentLocationName");
+const requestLocationButton = document.getElementById("requestLocationButton");
 const selectedUnit = {{ unit|tojson }};
 
-// Current-location weather is fetched from the device GPS coordinates.
-// It is independent from the city searched in the main weather panel.
+// Request device GPS only after the visitor clicks the button.
+// Modern browsers require HTTPS (or localhost) for geolocation.
 function loadCurrentLocationWeather() {
-    if (!navigator.geolocation) {
-        currentLocationDescription.textContent = "Location is not supported by this browser";
-        currentLocationName.textContent = "Search a city to view its weather";
+    if (!window.isSecureContext && location.hostname !== "localhost") {
+        currentLocationDescription.textContent = "Location permission needs a secure website";
+        currentLocationName.textContent = "Open this app using HTTPS to request GPS location";
         return;
     }
+
+    if (!navigator.geolocation) {
+        currentLocationDescription.textContent = "Location is not supported by this browser";
+        currentLocationName.textContent = "Try a modern browser with location enabled";
+        return;
+    }
+
+    requestLocationButton.disabled = true;
+    requestLocationButton.textContent = "Requesting location...";
+    currentLocationDescription.textContent = "Waiting for location permission";
+    currentLocationName.textContent = "Please allow location access in your browser";
 
     navigator.geolocation.getCurrentPosition(async position => {
         const { latitude, longitude } = position.coords;
@@ -831,22 +862,36 @@ function loadCurrentLocationWeather() {
             currentLocationEmoji.textContent = data.emoji;
             currentLocationTemp.textContent = data.temperature + "°" + selectedUnit;
             currentLocationDescription.textContent = data.description;
-            currentLocationName.textContent = "Your device's current location";
+            currentLocationName.textContent = "Weather at your device's GPS location";
+            requestLocationButton.textContent = "Refresh my location";
         } catch (error) {
             currentLocationDescription.textContent = "Could not load local weather";
-            currentLocationName.textContent = "Please refresh and try again";
+            currentLocationName.textContent = "Please try again";
+            requestLocationButton.textContent = "Try again";
+        } finally {
+            requestLocationButton.disabled = false;
         }
-    }, () => {
-        currentLocationDescription.textContent = "Location permission was not granted";
-        currentLocationName.textContent = "Allow location access to show local weather";
+    }, error => {
+        if (error.code === 1) {
+            currentLocationDescription.textContent = "Location permission was denied";
+            currentLocationName.textContent = "Allow location in browser site settings, then try again";
+        } else if (error.code === 2) {
+            currentLocationDescription.textContent = "Your location is unavailable";
+            currentLocationName.textContent = "Check your device's location/GPS setting";
+        } else {
+            currentLocationDescription.textContent = "Location request timed out";
+            currentLocationName.textContent = "Try again with location services enabled";
+        }
+        requestLocationButton.textContent = "Try again";
+        requestLocationButton.disabled = false;
     }, {
         enableHighAccuracy: false,
-        timeout: 10000,
+        timeout: 15000,
         maximumAge: 300000
     });
 }
 
-loadCurrentLocationWeather();
+requestLocationButton.addEventListener("click", loadCurrentLocationWeather);
 
 let searchTimer;
 
