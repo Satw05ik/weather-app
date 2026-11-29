@@ -1,848 +1,1014 @@
 
-import os
-import json
-import urllib.parse
-import urllib.request
-
-from flask import Flask, request, render_template_string
+from flask import Flask, request, render_template_string, jsonify
+import requests
+from datetime import datetime
 
 app = Flask(__name__)
 
-DEFAULT_CITY = os.environ.get("CITY", "London")
+GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
+WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
 
-
-def fetch_json(url):
-    req = urllib.request.Request(
-        url,
-        headers={"User-Agent": "WeatherWise/1.0"}
-    )
-
-    with urllib.request.urlopen(req, timeout=10) as response:
-        return json.loads(response.read().decode("utf-8"))
+WEATHER_CODES = {
+    0: ("Clear sky", "☀️"),
+    1: ("Mainly clear", "🌤️"),
+    2: ("Partly cloudy", "⛅"),
+    3: ("Overcast", "☁️"),
+    45: ("Fog", "🌫️"),
+    48: ("Rime fog", "🌫️"),
+    51: ("Light drizzle", "🌦️"),
+    53: ("Moderate drizzle", "🌦️"),
+    55: ("Dense drizzle", "🌧️"),
+    56: ("Freezing drizzle", "🌧️"),
+    57: ("Heavy freezing drizzle", "🌧️"),
+    61: ("Slight rain", "🌧️"),
+    63: ("Moderate rain", "🌧️"),
+    65: ("Heavy rain", "🌧️"),
+    66: ("Freezing rain", "🌧️"),
+    67: ("Heavy freezing rain", "🌧️"),
+    71: ("Slight snowfall", "🌨️"),
+    73: ("Moderate snowfall", "🌨️"),
+    75: ("Heavy snowfall", "❄️"),
+    77: ("Snow grains", "❄️"),
+    80: ("Rain showers", "🌦️"),
+    81: ("Moderate showers", "🌧️"),
+    82: ("Violent showers", "⛈️"),
+    85: ("Snow showers", "🌨️"),
+    86: ("Heavy snow showers", "❄️"),
+    95: ("Thunderstorm", "⛈️"),
+    96: ("Thunderstorm with hail", "⛈️"),
+    99: ("Heavy thunderstorm with hail", "⛈️"),
+}
 
 
 def get_weather_description(code):
-    weather_codes = {
-        0: ("Clear sky", "☀️"),
-        1: ("Mainly clear", "🌤️"),
-        2: ("Partly cloudy", "⛅"),
-        3: ("Overcast", "☁️"),
-        45: ("Foggy", "🌫️"),
-        48: ("Rime fog", "🌫️"),
-        51: ("Light drizzle", "🌦️"),
-        53: ("Drizzle", "🌦️"),
-        55: ("Heavy drizzle", "🌧️"),
-        56: ("Freezing drizzle", "🌧️"),
-        57: ("Freezing drizzle", "🌧️"),
-        61: ("Light rain", "🌧️"),
-        63: ("Rain", "🌧️"),
-        65: ("Heavy rain", "🌧️"),
-        66: ("Freezing rain", "🌧️"),
-        67: ("Freezing rain", "🌧️"),
-        71: ("Light snow", "🌨️"),
-        73: ("Snow", "🌨️"),
-        75: ("Heavy snow", "❄️"),
-        77: ("Snow grains", "❄️"),
-        80: ("Rain showers", "🌦️"),
-        81: ("Rain showers", "🌧️"),
-        82: ("Heavy showers", "⛈️"),
-        85: ("Snow showers", "🌨️"),
-        86: ("Heavy snow showers", "❄️"),
-        95: ("Thunderstorm", "⛈️"),
-        96: ("Thunderstorm with hail", "⛈️"),
-        99: ("Thunderstorm with hail", "⛈️"),
-    }
-
-    return weather_codes.get(code, ("Weather", "🌤️"))
+    return WEATHER_CODES.get(code, ("Unknown conditions", "🌡️"))
 
 
-def get_weather(city):
-    # Find the city's latitude and longitude
-    encoded_city = urllib.parse.quote(city)
-
-    geo_url = (
-        "https://geocoding-api.open-meteo.com/v1/search"
-        f"?name={encoded_city}&count=1&language=en&format=json"
+def get_location(city):
+    response = requests.get(
+        GEOCODING_URL,
+        params={
+            "name": city,
+            "count": 1,
+            "language": "en",
+            "format": "json"
+        },
+        timeout=15
     )
+    response.raise_for_status()
 
-    geo_data = fetch_json(geo_url)
-    results = geo_data.get("results", [])
+    results = response.json().get("results", [])
 
     if not results:
-        raise ValueError("City not found. Please try another city.")
+        return None
 
-    location = results[0]
-    latitude = location["latitude"]
-    longitude = location["longitude"]
+    return results[0]
 
-    city_name = location["name"]
-    country = location.get("country", "")
 
-    # Get current weather and forecast
-    weather_url = (
-        "https://api.open-meteo.com/v1/forecast"
-        f"?latitude={latitude}"
-        f"&longitude={longitude}"
-        "&current=temperature_2m,relative_humidity_2m,"
-        "apparent_temperature,is_day,precipitation,"
-        "weather_code,wind_speed_10m"
-        "&daily=weather_code,temperature_2m_max,"
-        "temperature_2m_min,precipitation_probability_max,"
-        "sunrise,sunset,uv_index_max"
-        "&timezone=auto&forecast_days=6"
+def get_weather(location, unit):
+    temperature_unit = "fahrenheit" if unit == "F" else "celsius"
+    wind_unit = "mph" if unit == "F" else "kmh"
+
+    response = requests.get(
+        WEATHER_URL,
+        params={
+            "latitude": location["latitude"],
+            "longitude": location["longitude"],
+            "current": (
+                "temperature_2m,"
+                "relative_humidity_2m,"
+                "apparent_temperature,"
+                "is_day,"
+                "precipitation,"
+                "weather_code,"
+                "wind_speed_10m,"
+                "wind_direction_10m,"
+                "wind_gusts_10m,"
+                "pressure_msl,"
+                "cloud_cover"
+            ),
+            "daily": (
+                "weather_code,"
+                "temperature_2m_max,"
+                "temperature_2m_min,"
+                "precipitation_probability_max,"
+                "uv_index_max,"
+                "sunrise,"
+                "sunset,"
+                "wind_speed_10m_max"
+            ),
+            "temperature_unit": temperature_unit,
+            "wind_speed_unit": wind_unit,
+            "timezone": "auto",
+            "forecast_days": 5
+        },
+        timeout=20
     )
 
-    data = fetch_json(weather_url)
-
-    current = data["current"]
-    daily = data["daily"]
-
-    description, icon = get_weather_description(
-        current["weather_code"]
-    )
-
-    forecast = []
-
-    for index in range(len(daily["time"])):
-        code = daily["weather_code"][index]
-        forecast_description, forecast_icon = (
-            get_weather_description(code)
-        )
-
-        forecast.append({
-            "date": daily["time"][index],
-            "icon": forecast_icon,
-            "description": forecast_description,
-            "max": round(daily["temperature_2m_max"][index]),
-            "min": round(daily["temperature_2m_min"][index]),
-            "rain": daily["precipitation_probability_max"][index],
-        })
-
-    return {
-        "city": city_name,
-        "country": country,
-        "temperature": round(current["temperature_2m"]),
-        "feels_like": round(current["apparent_temperature"]),
-        "humidity": current["relative_humidity_2m"],
-        "wind": round(current["wind_speed_10m"]),
-        "precipitation": current["precipitation"],
-        "description": description,
-        "icon": icon,
-        "forecast": forecast,
-        "sunrise": daily["sunrise"][0][-5:],
-        "sunset": daily["sunset"][0][-5:],
-        "uv": daily["uv_index_max"][0],
-    }
+    response.raise_for_status()
+    return response.json()
 
 
-HTML = """
+def format_time(value):
+    if not value:
+        return "--:--"
+    try:
+        return datetime.fromisoformat(value).strftime("%I:%M %p")
+    except ValueError:
+        return value
+
+
+def format_day(value):
+    try:
+        return datetime.fromisoformat(value).strftime("%A")
+    except ValueError:
+        return value
+
+
+PAGE = r"""
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
-
-    <title>WeatherWise | Weather, beautifully</title>
-
-    <meta name="theme-color" content="#10182b">
-
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect"
-          href="https://fonts.gstatic.com" crossorigin>
-
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap"
-          rel="stylesheet">
-
-    <style>
-        * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-        }
-
-        body {
-            min-height: 100vh;
-            color: #f5f7ff;
-            font-family: 'DM Sans', sans-serif;
-            background:
-                radial-gradient(ellipse at 15% 10%,
-                    rgba(65, 101, 190, .22), transparent 40%),
-                radial-gradient(ellipse at 85% 80%,
-                    rgba(94, 66, 171, .18), transparent 40%),
-                #10182b;
-            padding: 32px 20px 24px;
-        }
-
-        .container {
-            max-width: 1080px;
-            margin: auto;
-        }
-
-        header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 20px;
-            margin-bottom: 42px;
-        }
-
-        .brand {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-        }
-
-        .brand-icon {
-            width: 44px;
-            height: 44px;
-            display: grid;
-            place-items: center;
-            border-radius: 15px;
-            background: linear-gradient(135deg, #739bff, #8c78e8);
-            font-size: 23px;
-            box-shadow: 0 8px 28px rgba(104, 130, 255, .25);
-        }
-
-        .brand-name {
-            font-family: 'Manrope', sans-serif;
-            font-size: 22px;
-            font-weight: 800;
-            letter-spacing: -1px;
-        }
-
-        .brand-name span {
-            color: #8daaff;
-        }
-
-        .tagline {
-            color: #8995b3;
-            font-size: 13px;
-            margin-top: 3px;
-        }
-
-        .live {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            color: #a8b4d0;
-            font-size: 13px;
-        }
-
-        .live-dot {
-            width: 7px;
-            height: 7px;
-            border-radius: 50%;
-            background: #65d9a1;
-            box-shadow: 0 0 12px #65d9a1;
-        }
-
-        .search-wrap {
-            margin-bottom: 28px;
-        }
-
-        .search-form {
-            display: flex;
-            max-width: 560px;
-            margin: auto;
-            padding: 7px;
-            gap: 8px;
-            border: 1px solid rgba(255,255,255,.09);
-            background: rgba(255,255,255,.045);
-            border-radius: 18px;
-            backdrop-filter: blur(20px);
-        }
-
-        .search-form input {
-            flex: 1;
-            min-width: 0;
-            padding: 14px 16px;
-            border: 0;
-            outline: none;
-            background: transparent;
-            color: white;
-            font: inherit;
-            font-size: 15px;
-        }
-
-        .search-form input::placeholder {
-            color: #7e8aa8;
-        }
-
-        .search-form button {
-            border: 0;
-            border-radius: 13px;
-            padding: 0 22px;
-            color: white;
-            background: linear-gradient(135deg, #668df6, #806de0);
-            font: inherit;
-            font-weight: 600;
-            cursor: pointer;
-            transition: transform .2s, opacity .2s;
-        }
-
-        .search-form button:hover {
-            transform: translateY(-1px);
-            opacity: .92;
-        }
-
-        .error {
-            text-align: center;
-            color: #ffb4b4;
-            margin: 14px 0;
-            font-size: 14px;
-        }
-
-        .weather-card {
-            position: relative;
-            overflow: hidden;
-            display: grid;
-            grid-template-columns: 1.2fr .8fr;
-            gap: 24px;
-            padding: 42px;
-            border: 1px solid rgba(255,255,255,.1);
-            border-radius: 30px;
-            background:
-                linear-gradient(135deg,
-                    rgba(100, 131, 207, .17),
-                    rgba(255,255,255,.035));
-            box-shadow: 0 30px 80px rgba(0,0,0,.16);
-            backdrop-filter: blur(25px);
-        }
-
-        .weather-card::before {
-            content: "";
-            position: absolute;
-            width: 360px;
-            height: 360px;
-            right: -100px;
-            top: -160px;
-            border-radius: 50%;
-            background: rgba(117, 143, 255, .12);
-            filter: blur(60px);
-            pointer-events: none;
-        }
-
-        .location-label {
-            color: #aab6d2;
-            font-size: 14px;
-            letter-spacing: .4px;
-        }
-
-        .location {
-            font-family: 'Manrope', sans-serif;
-            font-size: clamp(28px, 4vw, 42px);
-            font-weight: 800;
-            letter-spacing: -1.8px;
-            margin-top: 8px;
-        }
-
-        .condition {
-            color: #b4c0dc;
-            font-size: 16px;
-            margin-top: 8px;
-        }
-
-        .temperature {
-            font-family: 'Manrope', sans-serif;
-            font-size: clamp(82px, 12vw, 142px);
-            font-weight: 500;
-            letter-spacing: -9px;
-            line-height: 1.1;
-            margin-top: 20px;
-        }
-
-        .temperature span {
-            color: #9bb6ff;
-            font-weight: 400;
-        }
-
-        .feels {
-            color: #aab6d2;
-            font-size: 14px;
-            margin-top: 10px;
-        }
-
-        .weather-visual {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            position: relative;
-            z-index: 1;
-        }
-
-        .weather-icon {
-            font-size: clamp(100px, 15vw, 170px);
-            filter: drop-shadow(0 20px 30px rgba(0,0,0,.2));
-            animation: float 5s ease-in-out infinite;
-        }
-
-        .weather-visual-label {
-            color: #d2dcf5;
-            font-size: 15px;
-            margin-top: 12px;
-        }
-
-        @keyframes float {
-            0%, 100% { transform: translateY(0); }
-            50% { transform: translateY(-10px); }
-        }
-
-        .section-heading {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin: 34px 0 18px;
-        }
-
-        .section-heading h2 {
-            font-family: 'Manrope', sans-serif;
-            font-size: 20px;
-            font-weight: 700;
-            letter-spacing: -.5px;
-        }
-
-        .section-heading span {
-            color: #8491b0;
-            font-size: 13px;
-        }
-
-        .details-grid {
-            display: grid;
-            grid-template-columns: repeat(4, 1fr);
-            gap: 14px;
-        }
-
-        .detail-card {
-            padding: 22px;
-            border-radius: 22px;
-            border: 1px solid rgba(255,255,255,.075);
-            background: rgba(255,255,255,.045);
-            transition: transform .2s, background .2s;
-        }
-
-        .detail-card:hover {
-            transform: translateY(-3px);
-            background: rgba(255,255,255,.075);
-        }
-
-        .detail-top {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            color: #9ba8c7;
-            font-size: 13px;
-        }
-
-        .detail-icon {
-            font-size: 19px;
-        }
-
-        .detail-value {
-            font-family: 'Manrope', sans-serif;
-            font-size: 27px;
-            font-weight: 700;
-            margin-top: 18px;
-            letter-spacing: -.7px;
-        }
-
-        .detail-unit {
-            color: #8794b2;
-            font-size: 13px;
-            margin-left: 3px;
-            font-weight: 500;
-        }
-
-        .forecast-grid {
-            display: grid;
-            grid-template-columns: repeat(6, 1fr);
-            gap: 12px;
-        }
-
-        .forecast-card {
-            text-align: center;
-            padding: 22px 12px;
-            border-radius: 20px;
-            border: 1px solid rgba(255,255,255,.07);
-            background: rgba(255,255,255,.035);
-            transition: transform .2s, background .2s;
-        }
-
-        .forecast-card:hover {
-            transform: translateY(-3px);
-            background: rgba(255,255,255,.07);
-        }
-
-        .forecast-day {
-            color: #aeb9d4;
-            font-size: 13px;
-            font-weight: 600;
-        }
-
-        .forecast-icon {
-            font-size: 31px;
-            margin: 18px 0;
-        }
-
-        .forecast-temps {
-            font-size: 15px;
-            font-weight: 700;
-        }
-
-        .forecast-temps span {
-            color: #8290ae;
-            font-weight: 500;
-            margin-left: 5px;
-        }
-
-        .forecast-rain {
-            color: #819eea;
-            font-size: 12px;
-            margin-top: 12px;
-        }
-
-        .sun-card {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 18px;
-            padding: 24px;
-            margin-top: 24px;
-            border-radius: 22px;
-            border: 1px solid rgba(255,255,255,.07);
-            background: rgba(255,255,255,.035);
-        }
-
-        .sun-item {
-            display: flex;
-            align-items: center;
-            gap: 14px;
-        }
-
-        .sun-icon {
-            width: 44px;
-            height: 44px;
-            display: grid;
-            place-items: center;
-            border-radius: 15px;
-            background: rgba(255,255,255,.07);
-            font-size: 21px;
-        }
-
-        .sun-label {
-            color: #8d9ab8;
-            font-size: 12px;
-        }
-
-        .sun-time {
-            font-family: 'Manrope', sans-serif;
-            font-size: 19px;
-            font-weight: 700;
-            margin-top: 4px;
-        }
-
-        footer {
-            text-align: center;
-            color: #697694;
-            font-size: 12px;
-            margin-top: 38px;
-        }
-
-        footer strong {
-            color: #9aa8c8;
-            font-weight: 600;
-        }
-
-        @media (max-width: 760px) {
-            body {
-                padding: 22px 14px;
-            }
-
-            header {
-                margin-bottom: 28px;
-            }
-
-            .tagline {
-                display: none;
-            }
-
-            .weather-card {
-                grid-template-columns: 1fr;
-                padding: 28px;
-                gap: 10px;
-                border-radius: 25px;
-            }
-
-            .weather-visual {
-                flex-direction: row;
-                justify-content: flex-start;
-                gap: 15px;
-            }
-
-            .weather-icon {
-                font-size: 70px;
-            }
-
-            .weather-visual-label {
-                margin: 0;
-            }
-
-            .temperature {
-                font-size: 90px;
-                margin-top: 12px;
-            }
-
-            .details-grid {
-                grid-template-columns: repeat(2, 1fr);
-                gap: 10px;
-            }
-
-            .detail-card {
-                padding: 18px;
-            }
-
-            .detail-value {
-                font-size: 24px;
-            }
-
-            .forecast-grid {
-                grid-template-columns: repeat(3, 1fr);
-                gap: 10px;
-            }
-
-            .forecast-card {
-                padding: 18px 8px;
-            }
-
-            .forecast-icon {
-                margin: 12px 0;
-            }
-        }
-
-        @media (max-width: 380px) {
-            .brand-name {
-                font-size: 19px;
-            }
-
-            .live {
-                font-size: 11px;
-            }
-
-            .weather-card {
-                padding: 22px;
-            }
-
-            .temperature {
-                font-size: 78px;
-            }
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WeatherWise</title>
+
+<style>
+:root {
+    --text: #f4f7ff;
+    --muted: #aab5ca;
+    --glass: rgba(19, 28, 48, 0.72);
+    --border: rgba(255,255,255,0.12);
+    --accent: #8bd5ff;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--text);
+    font-family: Inter, "Segoe UI", Arial, sans-serif;
+    background:
+        radial-gradient(circle at 20% 10%, #304b72 0, transparent 35%),
+        radial-gradient(circle at 80% 80%, #26395c 0, transparent 35%),
+        linear-gradient(135deg, #080e1c, #111d32 55%, #080e1c);
+    padding: 28px;
+}
+
+button, input {
+    font: inherit;
+}
+
+button {
+    cursor: pointer;
+}
+
+.app {
+    max-width: 1450px;
+    margin: auto;
+    display: grid;
+    grid-template-columns: 250px minmax(0, 1fr);
+    gap: 22px;
+}
+
+.glass {
+    background: var(--glass);
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.25);
+    backdrop-filter: blur(22px);
+}
+
+.sidebar {
+    padding: 24px;
+    min-height: 680px;
+}
+
+.brand {
+    font-size: 22px;
+    font-weight: 750;
+    letter-spacing: -0.5px;
+    margin-bottom: 30px;
+}
+
+.brand span {
+    color: var(--accent);
+}
+
+.side-label {
+    color: var(--muted);
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    margin: 25px 0 12px;
+}
+
+.side-current {
+    padding: 18px;
+    border-radius: 18px;
+    background: rgba(255,255,255,0.06);
+}
+
+.side-current .emoji {
+    font-size: 38px;
+}
+
+.side-current .temp {
+    font-size: 28px;
+    font-weight: 700;
+    margin: 8px 0;
+}
+
+.recent-list {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.recent-city {
+    text-align: left;
+    color: var(--text);
+    background: rgba(255,255,255,0.05);
+    border: 1px solid transparent;
+    border-radius: 12px;
+    padding: 12px;
+}
+
+.recent-city:hover {
+    border-color: var(--border);
+    background: rgba(255,255,255,0.1);
+}
+
+.main {
+    min-width: 0;
+}
+
+.topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 22px;
+}
+
+.search-wrap {
+    position: relative;
+    flex: 1;
+    max-width: 680px;
+}
+
+.search-form {
+    display: flex;
+    gap: 10px;
+    padding: 8px;
+    border-radius: 16px;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid var(--border);
+}
+
+.search-form input {
+    min-width: 0;
+    flex: 1;
+    color: white;
+    background: transparent;
+    border: 0;
+    outline: none;
+    padding: 12px 14px;
+}
+
+.search-form input::placeholder {
+    color: #aab5ca;
+}
+
+.search-button {
+    border: 0;
+    border-radius: 12px;
+    padding: 12px 20px;
+    color: #07111f;
+    font-weight: 700;
+    background: linear-gradient(135deg, #a4e2ff, #79bfff);
+}
+
+.unit-switch {
+    display: flex;
+    padding: 5px;
+    gap: 4px;
+    border-radius: 14px;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid var(--border);
+}
+
+.unit-switch a {
+    color: var(--muted);
+    text-decoration: none;
+    padding: 10px 14px;
+    border-radius: 10px;
+}
+
+.unit-switch a.active {
+    color: #07111f;
+    background: #d9f2ff;
+    font-weight: 700;
+}
+
+.suggestions {
+    display: none;
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 0;
+    right: 0;
+    z-index: 20;
+    background: #17243a;
+    border: 1px solid var(--border);
+    border-radius: 15px;
+    overflow: hidden;
+    box-shadow: 0 15px 35px #0005;
+}
+
+.suggestion {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 14px 16px;
+    color: white;
+    background: transparent;
+    border: 0;
+}
+
+.suggestion:hover {
+    background: rgba(255,255,255,0.1);
+}
+
+.hero {
+    padding: 30px;
+    min-height: 310px;
+    overflow: hidden;
+    position: relative;
+    background:
+        radial-gradient(circle at 75% 65%, rgba(255,190,120,0.23), transparent 25%),
+        linear-gradient(120deg, rgba(25,42,68,0.85), rgba(24,37,57,0.65));
+}
+
+.hero::after {
+    content: "";
+    position: absolute;
+    width: 280px;
+    height: 280px;
+    right: 5%;
+    top: 0;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,205,140,0.22), transparent 70%);
+    pointer-events: none;
+}
+
+.location-line {
+    color: var(--muted);
+    font-size: 14px;
+}
+
+.hero-content {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 25px;
+    position: relative;
+    z-index: 1;
+}
+
+.hero h1 {
+    margin: 24px 0 8px;
+    font-size: clamp(42px, 5vw, 72px);
+    letter-spacing: -3px;
+    font-weight: 650;
+}
+
+.description {
+    font-size: 22px;
+    color: #d1d9e8;
+}
+
+.hero-weather {
+    text-align: center;
+    min-width: 180px;
+}
+
+.hero-weather .emoji {
+    font-size: 90px;
+    filter: drop-shadow(0 8px 25px rgba(255,200,130,0.2));
+}
+
+.hero-weather .temp {
+    font-size: 48px;
+    font-weight: 750;
+    letter-spacing: -2px;
+}
+
+.feels {
+    color: var(--muted);
+    margin-top: 10px;
+}
+
+.section {
+    margin-top: 22px;
+}
+
+.section-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+
+.section-heading h2 {
+    font-size: 18px;
+    margin: 0;
+}
+
+.section-heading span {
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.forecast {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.day-card {
+    padding: 18px 12px;
+    text-align: center;
+    border-radius: 18px;
+    background: rgba(255,255,255,0.055);
+    border: 1px solid var(--border);
+}
+
+.day-name {
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.day-emoji {
+    font-size: 30px;
+    margin: 16px 0;
+}
+
+.day-temp {
+    font-weight: 700;
+}
+
+.day-low {
+    color: var(--muted);
+    font-size: 13px;
+    margin-top: 7px;
+}
+
+.range {
+    height: 5px;
+    border-radius: 10px;
+    background: linear-gradient(90deg, #6bbaff, #ffd18a);
+    margin: 14px 0 10px;
+}
+
+.rain-chance {
+    color: #a7dfff;
+    font-size: 12px;
+}
+
+.details-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.detail-card {
+    padding: 20px;
+    border-radius: 18px;
+    background: rgba(255,255,255,0.055);
+    border: 1px solid var(--border);
+}
+
+.detail-title {
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.detail-value {
+    font-size: 25px;
+    font-weight: 700;
+    margin-top: 12px;
+}
+
+.detail-icon {
+    float: right;
+    font-size: 22px;
+}
+
+.sun-card {
+    display: flex;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 22px;
+    border-radius: 18px;
+    background: rgba(255,255,255,0.055);
+    border: 1px solid var(--border);
+}
+
+.sun-item {
+    flex: 1;
+}
+
+.sun-item small {
+    color: var(--muted);
+}
+
+.sun-item strong {
+    display: block;
+    margin-top: 8px;
+    font-size: 22px;
+}
+
+.error {
+    margin-bottom: 16px;
+    padding: 14px 18px;
+    border-radius: 14px;
+    color: #ffd8df;
+    background: rgba(180,40,70,0.18);
+    border: 1px solid rgba(255,120,140,0.3);
+}
+
+.footer {
+    text-align: center;
+    color: #8190a9;
+    font-size: 12px;
+    margin: 25px 0 5px;
+}
+
+@media (max-width: 950px) {
+    .app {
+        grid-template-columns: 1fr;
+    }
+
+    .sidebar {
+        min-height: auto;
+    }
+
+    .recent-list {
+        flex-direction: row;
+        flex-wrap: wrap;
+    }
+
+    .recent-city {
+        flex: 1;
+        min-width: 120px;
+    }
+}
+
+@media (max-width: 620px) {
+    body {
+        padding: 14px;
+    }
+
+    .topbar {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .search-form {
+        flex-wrap: wrap;
+    }
+
+    .search-form input {
+        flex-basis: 100%;
+    }
+
+    .search-button {
+        width: 100%;
+    }
+
+    .hero {
+        padding: 22px;
+    }
+
+    .hero-content {
+        align-items: flex-start;
+        flex-direction: column-reverse;
+    }
+
+    .hero-weather {
+        text-align: left;
+    }
+
+    .hero-weather .emoji {
+        font-size: 60px;
+    }
+
+    .hero-weather .temp {
+        font-size: 40px;
+    }
+
+    .forecast {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .details-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+</style>
 </head>
 
 <body>
-<div class="container">
+<div class="app">
 
-    <header>
-        <div class="brand">
-            <div class="brand-icon">☀</div>
-            <div>
-                <div class="brand-name">Weather<span>Wise</span></div>
-                <div class="tagline">A clearer view of your day</div>
-            </div>
-        </div>
+<aside class="sidebar glass">
+    <div class="brand">Weather<span>Wise</span></div>
 
-        <div class="live">
-            <span class="live-dot"></span>
-            Live weather
-        </div>
-    </header>
-
-    <div class="search-wrap">
-        <form class="search-form" method="GET">
-            <input
-                type="text"
-                name="city"
-                placeholder="Search any city..."
-                value="{{ city }}"
-                aria-label="Search city"
-                required
-            >
-            <button type="submit">Search</button>
-        </form>
-
-        {% if error %}
-            <div class="error">{{ error }}</div>
-        {% endif %}
-    </div>
-
+    <div class="side-label">Current location</div>
     {% if weather %}
-    <section class="weather-card">
-        <div>
-            <div class="location-label">CURRENT WEATHER</div>
-
-            <h1 class="location">
-                {{ weather.city }}
-                {% if weather.country %}
-                    <span style="color:#9aa8c8;font-size:20px">
-                        {{ weather.country }}
-                    </span>
-                {% endif %}
-            </h1>
-
-            <div class="condition">{{ weather.description }}</div>
-
-            <div class="temperature">
-                {{ weather.temperature }}<span>°</span>
-            </div>
-
-            <div class="feels">
-                Feels like {{ weather.feels_like }}°C
-            </div>
+    <div class="side-current">
+        <div class="emoji">{{ weather.emoji }}</div>
+        <div class="temp">{{ weather.current.temperature_2m }}°{{ unit }}</div>
+        <div>{{ weather.description }}</div>
+        <div class="location-line" style="margin-top:8px">
+            {{ location.name }}
         </div>
-
-        <div class="weather-visual">
-            <div class="weather-icon">{{ weather.icon }}</div>
-            <div class="weather-visual-label">
-                {{ weather.description }}
-            </div>
-        </div>
-    </section>
-
-    <div class="section-heading">
-        <h2>Today's highlights</h2>
-        <span>Weather details</span>
     </div>
-
-    <section class="details-grid">
-        <div class="detail-card">
-            <div class="detail-top">
-                Humidity
-                <span class="detail-icon">💧</span>
-            </div>
-            <div class="detail-value">
-                {{ weather.humidity }}<span class="detail-unit">%</span>
-            </div>
-        </div>
-
-        <div class="detail-card">
-            <div class="detail-top">
-                Wind speed
-                <span class="detail-icon">🌬️</span>
-            </div>
-            <div class="detail-value">
-                {{ weather.wind }}<span class="detail-unit">km/h</span>
-            </div>
-        </div>
-
-        <div class="detail-card">
-            <div class="detail-top">
-                UV index
-                <span class="detail-icon">☀️</span>
-            </div>
-            <div class="detail-value">
-                {{ weather.uv }}<span class="detail-unit">UV</span>
-            </div>
-        </div>
-
-        <div class="detail-card">
-            <div class="detail-top">
-                Precipitation
-                <span class="detail-icon">🌧️</span>
-            </div>
-            <div class="detail-value">
-                {{ weather.precipitation }}<span class="detail-unit">mm</span>
-            </div>
-        </div>
-    </section>
-
-    <div class="section-heading">
-        <h2>Next 6 days</h2>
-        <span>Daily forecast</span>
+    {% else %}
+    <div class="side-current">
+        <div class="emoji">🌤️</div>
+        <div>Search a city</div>
+        <div class="location-line">Weather around the world</div>
     </div>
-
-    <section class="forecast-grid">
-        {% for day in weather.forecast %}
-        <div class="forecast-card">
-            <div class="forecast-day">
-                {% if loop.first %}
-                    Today
-                {% else %}
-                    {{ day.date[5:] }}
-                {% endif %}
-            </div>
-
-            <div class="forecast-icon">{{ day.icon }}</div>
-
-            <div class="forecast-temps">
-                {{ day.max }}°
-                <span>{{ day.min }}°</span>
-            </div>
-
-            <div class="forecast-rain">
-                💧 {{ day.rain }}%
-            </div>
-        </div>
-        {% endfor %}
-    </section>
-
-    <section class="sun-card">
-        <div class="sun-item">
-            <div class="sun-icon">🌅</div>
-            <div>
-                <div class="sun-label">Sunrise</div>
-                <div class="sun-time">{{ weather.sunrise }}</div>
-            </div>
-        </div>
-
-        <div class="sun-item">
-            <div class="sun-icon">🌇</div>
-            <div>
-                <div class="sun-label">Sunset</div>
-                <div class="sun-time">{{ weather.sunset }}</div>
-            </div>
-        </div>
-    </section>
     {% endif %}
 
-    <footer>
-        Made with care by <strong>WeatherWise</strong>
-        · Weather data by Open-Meteo
-    </footer>
+    <div class="side-label">Recent searches</div>
+    <div class="recent-list" id="recentList">
+        <span class="location-line">Your recent cities appear here</span>
+    </div>
 
+    <div class="side-label">WeatherWise</div>
+    <div class="location-line">
+        Live weather and forecasts powered by Open-Meteo.
+    </div>
+</aside>
+
+<main class="main">
+
+<div class="topbar">
+    <div class="search-wrap">
+        <form class="search-form" method="GET" action="/">
+            <input
+                id="cityInput"
+                name="city"
+                value="{{ location.name if location else '' }}"
+                placeholder="Search city, state or country..."
+                autocomplete="off"
+                required>
+            <input type="hidden" name="unit" value="{{ unit }}">
+            <button class="search-button" type="submit">Search weather</button>
+        </form>
+        <div class="suggestions" id="suggestions"></div>
+    </div>
+
+    <div class="unit-switch">
+        <a href="{{ url_for('index', city=location.name if location else '', unit='C') }}"
+           class="{{ 'active' if unit == 'C' else '' }}">°C</a>
+        <a href="{{ url_for('index', city=location.name if location else '', unit='F') }}"
+           class="{{ 'active' if unit == 'F' else '' }}">°F</a>
+    </div>
 </div>
+
+{% if error %}
+<div class="error">{{ error }}</div>
+{% endif %}
+
+{% if weather %}
+<section class="hero glass">
+    <div class="location-line">
+        📍 {{ location.name }}
+        {% if location.admin1 %}, {{ location.admin1 }}{% endif %}
+        {% if location.country %}, {{ location.country }}{% endif %}
+    </div>
+
+    <div class="hero-content">
+        <div>
+            <h1>{{ weather.current.temperature_2m }}°{{ unit }}</h1>
+            <div class="description">{{ weather.description }}</div>
+            <div class="feels">
+                Feels like {{ weather.current.apparent_temperature }}°{{ unit }}
+            </div>
+        </div>
+
+        <div class="hero-weather">
+            <div class="emoji">{{ weather.emoji }}</div>
+            <div class="temp">{{ weather.current.wind_speed_10m }} {{ wind_unit }}</div>
+            <div class="feels">Wind speed</div>
+        </div>
+    </div>
+</section>
+
+<section class="section">
+    <div class="section-heading">
+        <h2>5-day forecast</h2>
+        <span>Daily weather outlook</span>
+    </div>
+
+    <div class="forecast">
+    {% for day in weather.days %}
+        <div class="day-card">
+            <div class="day-name">{{ day.name }}</div>
+            <div class="day-emoji">{{ day.emoji }}</div>
+            <div class="day-temp">{{ day.high }}°</div>
+            <div class="day-low">{{ day.low }}°</div>
+            <div class="range"></div>
+            <div class="rain-chance">💧 {{ day.rain }}%</div>
+        </div>
+    {% endfor %}
+    </div>
+</section>
+
+<section class="section">
+    <div class="section-heading">
+        <h2>Today's details</h2>
+        <span>Current conditions</span>
+    </div>
+
+    <div class="details-grid">
+        <div class="detail-card">
+            <span class="detail-icon">💧</span>
+            <div class="detail-title">Humidity</div>
+            <div class="detail-value">{{ weather.current.relative_humidity_2m }}%</div>
+        </div>
+
+        <div class="detail-card">
+            <span class="detail-icon">🌬️</span>
+            <div class="detail-title">Wind</div>
+            <div class="detail-value">{{ weather.current.wind_speed_10m }} {{ wind_unit }}</div>
+        </div>
+
+        <div class="detail-card">
+            <span class="detail-icon">🌡️</span>
+            <div class="detail-title">Pressure</div>
+            <div class="detail-value">{{ weather.current.pressure_msl }} hPa</div>
+        </div>
+
+        <div class="detail-card">
+            <span class="detail-icon">☁️</span>
+            <div class="detail-title">Cloud cover</div>
+            <div class="detail-value">{{ weather.current.cloud_cover }}%</div>
+        </div>
+
+        <div class="detail-card">
+            <span class="detail-icon">☔</span>
+            <div class="detail-title">Precipitation</div>
+            <div class="detail-value">{{ weather.current.precipitation }} mm</div>
+        </div>
+
+        <div class="detail-card">
+            <span class="detail-icon">🌤️</span>
+            <div class="detail-title">UV index max</div>
+            <div class="detail-value">{{ weather.uv }}</div>
+        </div>
+    </div>
+</section>
+
+<section class="section">
+    <div class="section-heading">
+        <h2>Sunrise & sunset</h2>
+        <span>Local time</span>
+    </div>
+
+    <div class="sun-card">
+        <div class="sun-item">
+            <small>🌅 Sunrise</small>
+            <strong>{{ weather.sunrise }}</strong>
+        </div>
+        <div class="sun-item">
+            <small>🌇 Sunset</small>
+            <strong>{{ weather.sunset }}</strong>
+        </div>
+    </div>
+</section>
+
+{% endif %}
+
+<div class="footer">
+    WeatherWise · Weather data from Open-Meteo
+</div>
+
+</main>
+</div>
+
+<script>
+const cityInput = document.getElementById("cityInput");
+const suggestions = document.getElementById("suggestions");
+const recentList = document.getElementById("recentList");
+
+let searchTimer;
+
+cityInput.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+
+    const query = cityInput.value.trim();
+
+    if (query.length < 2) {
+        suggestions.style.display = "none";
+        return;
+    }
+
+    searchTimer = setTimeout(async () => {
+        try {
+            const response = await fetch(
+                "/api/search?q=" + encodeURIComponent(query)
+            );
+            const data = await response.json();
+
+            suggestions.innerHTML = "";
+
+            if (!data.results || data.results.length === 0) {
+                suggestions.style.display = "none";
+                return;
+            }
+
+            data.results.forEach(place => {
+                const button = document.createElement("button");
+                button.className = "suggestion";
+
+                const parts = [
+                    place.name,
+                    place.admin1,
+                    place.country
+                ].filter(Boolean);
+
+                button.textContent = parts.join(", ");
+
+                button.addEventListener("click", () => {
+                    cityInput.value = parts.join(", ");
+                    suggestions.style.display = "none";
+                    cityInput.form.submit();
+                });
+
+                suggestions.appendChild(button);
+            });
+
+            suggestions.style.display = "block";
+        } catch (error) {
+            suggestions.style.display = "none";
+        }
+    }, 300);
+});
+
+document.addEventListener("click", event => {
+    if (!event.target.closest(".search-wrap")) {
+        suggestions.style.display = "none";
+    }
+});
+
+let recent = [];
+
+try {
+    recent = JSON.parse(localStorage.getItem("weatherRecent") || "[]");
+} catch (error) {
+    recent = [];
+}
+
+const currentCity = {{ location.name|tojson if location else '""' }};
+
+if (currentCity) {
+    recent = [
+        currentCity,
+        ...recent.filter(city => city !== currentCity)
+    ].slice(0, 5);
+
+    localStorage.setItem("weatherRecent", JSON.stringify(recent));
+}
+
+recentList.innerHTML = "";
+
+if (recent.length === 0) {
+    recentList.innerHTML =
+        '<span class="location-line">Search a city to save it here</span>';
+} else {
+    recent.forEach(city => {
+        const button = document.createElement("button");
+        button.className = "recent-city";
+        button.textContent = city;
+
+        button.addEventListener("click", () => {
+            cityInput.value = city;
+            cityInput.form.submit();
+        });
+
+        recentList.appendChild(button);
+    });
+}
+</script>
 </body>
 </html>
 """
 
 
 @app.route("/")
-def home():
-    city = request.args.get("city", DEFAULT_CITY).strip()
+def index():
+    city = request.args.get("city", "").strip()
+    unit = request.args.get("unit", "C").upper()
+
+    if unit not in ("C", "F"):
+        unit = "C"
+
+    location = None
     weather = None
     error = None
 
-    if not city:
-        city = DEFAULT_CITY
+    if city:
+        try:
+            location = get_location(city)
 
-    try:
-        weather = get_weather(city)
-    except Exception:
-        error = (
-            "We couldn't find weather for that city. "
-            "Please check the city name and try again."
-        )
+            if not location:
+                error = "We couldn't find that place. Try a city name."
+
+            else:
+                data = get_weather(location, unit)
+                current = data["current"]
+                daily = data["daily"]
+
+                description, emoji = get_weather_description(
+                    current["weather_code"]
+                )
+
+                days = []
+
+                for i, date in enumerate(daily["time"]):
+                    day_description, day_emoji = get_weather_description(
+                        daily["weather_code"][i]
+                    )
+
+                    days.append({
+                        "name": format_day(date),
+                        "emoji": day_emoji,
+                        "high": round(daily["temperature_2m_max"][i]),
+                        "low": round(daily["temperature_2m_min"][i]),
+                        "rain": daily["precipitation_probability_max"][i]
+                    })
+
+                weather = {
+                    "current": current,
+                    "description": description,
+                    "emoji": emoji,
+                    "days": days,
+                    "uv": daily["uv_index_max"][0],
+                    "sunrise": format_time(daily["sunrise"][0]),
+                    "sunset": format_time(daily["sunset"][0])
+                }
+
+        except requests.RequestException:
+            error = "Weather service is temporarily unavailable. Please try again."
+        except (KeyError, IndexError, TypeError, ValueError):
+            error = "Weather data could not be processed. Please try again."
+
+    wind_unit = "mph" if unit == "F" else "km/h"
 
     return render_template_string(
-        HTML,
-        city=city,
+        PAGE,
+        location=location,
         weather=weather,
+        unit=unit,
+        wind_unit=wind_unit,
         error=error
     )
 
 
-@app.route("/health")
-def health():
-    return {"status": "healthy"}, 200
+@app.route("/api/search")
+def search():
+    query = request.args.get("q", "").strip()
+
+    if len(query) < 2:
+        return jsonify({"results": []})
+
+    try:
+        response = requests.get(
+            GEOCODING_URL,
+            params={
+                "name": query,
+                "count": 5,
+                "language": "en",
+                "format": "json"
+            },
+            timeout=10
+        )
+        response.raise_for_status()
+
+        return jsonify({
+            "results": response.json().get("results", [])
+        })
+
+    except requests.RequestException:
+        return jsonify({"results": []}), 503
 
 
 if __name__ == "__main__":
