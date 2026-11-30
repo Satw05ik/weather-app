@@ -222,22 +222,6 @@ button {
     margin: 8px 0;
 }
 
-.location-button {
-    margin-top: 14px;
-    width: 100%;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 11px 12px;
-    color: #07111f;
-    background: linear-gradient(135deg, #a4e2ff, #79bfff);
-    font-weight: 700;
-}
-
-.location-button:disabled {
-    opacity: 0.65;
-    cursor: wait;
-}
-
 .recent-list {
     display: flex;
     flex-direction: column;
@@ -644,18 +628,23 @@ button {
 <aside class="sidebar glass">
     <div class="brand">Weather<span>Wise</span></div>
 
-    <div class="side-label">Your current location</div>
-    <div class="side-current" id="currentLocationWeather">
-        <div class="emoji" id="currentLocationEmoji">📍</div>
-        <div class="temp" id="currentLocationTemp">--°{{ unit }}</div>
-        <div id="currentLocationDescription">Getting your location...</div>
-        <div class="location-line" id="currentLocationName" style="margin-top:8px">
-            Tap below to request your device location
+    <div class="side-label">Current location</div>
+    {% if weather %}
+    <div class="side-current">
+        <div class="emoji">{{ weather.emoji }}</div>
+        <div class="temp">{{ weather.current.temperature_2m }}°{{ unit }}</div>
+        <div>{{ weather.description }}</div>
+        <div class="location-line" style="margin-top:8px">
+            {{ location.name }}
         </div>
-        <button type="button" class="location-button" id="requestLocationButton">
-            Use my location
-        </button>
     </div>
+    {% else %}
+    <div class="side-current">
+        <div class="emoji">🌤️</div>
+        <div>Search a city</div>
+        <div class="location-line">Weather around the world</div>
+    </div>
+    {% endif %}
 
     <div class="side-label">Recent searches</div>
     <div class="recent-list" id="recentList">
@@ -819,79 +808,6 @@ button {
 const cityInput = document.getElementById("cityInput");
 const suggestions = document.getElementById("suggestions");
 const recentList = document.getElementById("recentList");
-const currentLocationEmoji = document.getElementById("currentLocationEmoji");
-const currentLocationTemp = document.getElementById("currentLocationTemp");
-const currentLocationDescription = document.getElementById("currentLocationDescription");
-const currentLocationName = document.getElementById("currentLocationName");
-const requestLocationButton = document.getElementById("requestLocationButton");
-const selectedUnit = {{ unit|tojson }};
-
-// Request device GPS only after the visitor clicks the button.
-// Modern browsers require HTTPS (or localhost) for geolocation.
-function loadCurrentLocationWeather() {
-    if (!window.isSecureContext && location.hostname !== "localhost") {
-        currentLocationDescription.textContent = "Location permission needs a secure website";
-        currentLocationName.textContent = "Open this app using HTTPS to request GPS location";
-        return;
-    }
-
-    if (!navigator.geolocation) {
-        currentLocationDescription.textContent = "Location is not supported by this browser";
-        currentLocationName.textContent = "Try a modern browser with location enabled";
-        return;
-    }
-
-    requestLocationButton.disabled = true;
-    requestLocationButton.textContent = "Requesting location...";
-    currentLocationDescription.textContent = "Waiting for location permission";
-    currentLocationName.textContent = "Please allow location access in your browser";
-
-    navigator.geolocation.getCurrentPosition(async position => {
-        const { latitude, longitude } = position.coords;
-        const params = new URLSearchParams({
-            lat: latitude,
-            lon: longitude,
-            unit: selectedUnit
-        });
-
-        try {
-            const response = await fetch("/api/current-weather?" + params.toString());
-            if (!response.ok) throw new Error("Weather request failed");
-            const data = await response.json();
-
-            currentLocationEmoji.textContent = data.emoji;
-            currentLocationTemp.textContent = data.temperature + "°" + selectedUnit;
-            currentLocationDescription.textContent = data.description;
-            currentLocationName.textContent = "Weather at your device's GPS location";
-            requestLocationButton.textContent = "Refresh my location";
-        } catch (error) {
-            currentLocationDescription.textContent = "Could not load local weather";
-            currentLocationName.textContent = "Please try again";
-            requestLocationButton.textContent = "Try again";
-        } finally {
-            requestLocationButton.disabled = false;
-        }
-    }, error => {
-        if (error.code === 1) {
-            currentLocationDescription.textContent = "Location permission was denied";
-            currentLocationName.textContent = "Allow location in browser site settings, then try again";
-        } else if (error.code === 2) {
-            currentLocationDescription.textContent = "Your location is unavailable";
-            currentLocationName.textContent = "Check your device's location/GPS setting";
-        } else {
-            currentLocationDescription.textContent = "Location request timed out";
-            currentLocationName.textContent = "Try again with location services enabled";
-        }
-        requestLocationButton.textContent = "Try again";
-        requestLocationButton.disabled = false;
-    }, {
-        enableHighAccuracy: false,
-        timeout: 15000,
-        maximumAge: 300000
-    });
-}
-
-requestLocationButton.addEventListener("click", loadCurrentLocationWeather);
 
 let searchTimer;
 
@@ -1065,37 +981,6 @@ def index():
         wind_unit=wind_unit,
         error=error
     )
-
-
-@app.route("/api/current-weather")
-def current_location_weather():
-    try:
-        latitude = float(request.args.get("lat", ""))
-        longitude = float(request.args.get("lon", ""))
-        unit = request.args.get("unit", "C").upper()
-
-        if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
-            return jsonify({"error": "Invalid coordinates"}), 400
-
-        if unit not in ("C", "F"):
-            unit = "C"
-
-        data = get_weather({"latitude": latitude, "longitude": longitude}, unit)
-        current = data["current"]
-        description, emoji = get_weather_description(current["weather_code"])
-
-        return jsonify({
-            "temperature": round(current["temperature_2m"], 1),
-            "description": description,
-            "emoji": emoji
-        })
-
-    except (TypeError, ValueError):
-        return jsonify({"error": "Latitude and longitude are required"}), 400
-    except requests.RequestException:
-        return jsonify({"error": "Weather service is unavailable"}), 503
-    except (KeyError, IndexError):
-        return jsonify({"error": "Weather data could not be processed"}), 503
 
 
 @app.route("/api/search")
